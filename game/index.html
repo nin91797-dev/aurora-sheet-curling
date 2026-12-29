@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurora Sheet — Curling</title>
+<style>
+  :root {
+    --ink:#f2fafd; --muted:#a9cede; --faint:#7fa8bc;
+    --coral:#a8433a; --coral-hi:#c47a6c; --glacier:#3d7488; --glacier-hi:#74a5b8;
+    --gold:#c9973f; --gold-hi:#e3c07a;
+    --glass-edge:rgba(205,238,250,.42);
+    --spring:cubic-bezier(.22,.61,.36,1); /* round 18: formal easing, no bounce */
+  }
+  html, body { margin:0; height:100%; overflow:hidden; background:#081a24;
+    font-family:"Avenir Next","Segoe UI",system-ui,-apple-system,sans-serif;
+    color:var(--ink); -webkit-font-smoothing:antialiased; }
+  #game { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:none; }
+
+  /* ===== Liquid glass (round 17 UI overhaul; user: "ui太简陋了") =====
+     Frosted blur+saturate body, a specular streak across the top, a bright
+     refraction rim, and red/cyan chromatic fringing on opposite edges so
+     panels read as thick bent glass over the ice, not flat translucent boxes.
+     Engines without backdrop-filter keep the layered gradient fallback. */
+  .glass {
+    position:relative; isolation:isolate;
+    background:
+      linear-gradient(155deg, rgba(255,255,255,.20), rgba(255,255,255,.04) 38%, rgba(120,200,230,.06) 62%, rgba(255,255,255,.12)),
+      linear-gradient(160deg, rgba(24,66,84,.58), rgba(9,32,44,.46));
+    border:1px solid var(--glass-edge);
+    border-radius:12px;
+    backdrop-filter:blur(14px) saturate(1.25) brightness(1.0);
+    -webkit-backdrop-filter:blur(14px) saturate(1.25) brightness(1.0);
+    box-shadow:
+      0 14px 36px rgba(0,18,28,.42),
+      0 2px 8px rgba(0,18,28,.30),
+      inset 0 1px 0 rgba(255,255,255,.55),
+      inset 0 -1px 0 rgba(160,220,245,.28),
+      inset 1px 0 0 rgba(255,120,110,.16),
+      inset -1px 0 0 rgba(110,220,255,.20),
+      inset 0 0 22px rgba(140,215,245,.10);
+  }
+  .glass::before { /* specular streak */
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; z-index:0;
+    background:linear-gradient(115deg, rgba(255,255,255,.28), rgba(255,255,255,0) 42%);
+  }
+  .glass::after { /* bottom refraction glow */
+    content:""; position:absolute; left:8%; right:8%; bottom:0; height:1px; pointer-events:none; z-index:0;
+    background:linear-gradient(90deg, transparent, rgba(190,240,255,.65), transparent);
+  }
+  .glass > * { position:relative; z-index:1; }
+
+  /* ===== Scoreboard: one HUD cluster top-left, centre stays clean ===== */
+  #scoreboard { position:fixed; top:14px; left:14px; padding:11px 13px 10px; min-width:216px; } /* round 18: one step narrower, clear of first ad board */
+  #scoreboard .brand { display:flex; justify-content:space-between; align-items:center; gap:14px; }
+  #scoreboard .brand .name { font-size:11px; font-weight:800; letter-spacing:.21em; color:var(--gold-hi);
+    text-shadow:0 0 12px rgba(242,181,68,.45); }
+  #scoreboard .end { font-size:10.5px; letter-spacing:.20em; color:var(--ink); font-weight:800;
+    padding:3px 9px; border-radius:999px; background:rgba(255,255,255,.13);
+    border:1px solid rgba(255,255,255,.28); box-shadow:inset 0 1px 0 rgba(255,255,255,.4); }
+  #scoreboard .score { display:flex; align-items:center; gap:8px; margin-top:7px; }
+  #scoreboard .team { font-size:13px; font-weight:900; letter-spacing:.14em; display:flex; align-items:center; gap:7px; }
+  #scoreboard .team::before { content:""; width:4px; height:22px; border-radius:2px;
+    background:linear-gradient(180deg, var(--coral-hi), var(--coral)); box-shadow:0 0 8px rgba(194,85,71,.65); }
+  #scoreboard .team.ai::before { background:linear-gradient(180deg, var(--glacier-hi), var(--glacier));
+    box-shadow:0 0 8px rgba(77,143,163,.65); }
+  #scoreboard .num { font-size:36px; font-weight:900; line-height:1; letter-spacing:-.02em;
+    font-variant-numeric:tabular-nums; text-shadow:0 2px 14px rgba(120,210,245,.35); }
+  #scoreboard .dash { color:var(--faint); font-size:20px; font-weight:300; }
+  #hammer { margin-left:auto; font-size:10.5px; font-weight:900; letter-spacing:.16em; color:#2a1c05;
+    padding:4px 10px; border-radius:999px;
+    background:linear-gradient(160deg, var(--gold-hi), var(--gold));
+    box-shadow:0 3px 12px rgba(242,181,68,.45), inset 0 1px 0 rgba(255,255,255,.75); }
+  #stones-left { display:flex; gap:12px; margin-top:9px; padding-top:8px;
+    border-top:1px solid rgba(255,255,255,.14);
+    font-size:10.5px; font-weight:800; letter-spacing:.18em; color:var(--muted); }
+  .dots { display:inline-flex; gap:4px; vertical-align:middle; margin-left:7px; }
+  .dot { width:10px; height:10px; border-radius:50%;
+    box-shadow:inset 0 -2px 3px rgba(0,0,0,.45), inset 0 1px 1px rgba(255,255,255,.65), 0 1px 3px rgba(0,0,0,.35); }
+  .dot.you { background:radial-gradient(circle at 35% 30%, var(--coral-hi), var(--coral) 68%); }
+  .dot.ai { background:radial-gradient(circle at 35% 30%, var(--glacier-hi), var(--glacier) 68%); }
+  .dot.spent { background:rgba(255,255,255,.10); box-shadow:inset 0 0 0 1px rgba(255,255,255,.25); }
+  #ice-name { margin-top:6px; font-size:11.5px; letter-spacing:.10em; color:var(--gold-hi);
+    font-weight:800; min-height:15px; text-shadow:0 0 10px rgba(242,181,68,.5); }
+
+  /* ===== Context chip top-centre: one instruction, glass pill ===== */
+  #chip { position:fixed; top:10px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:10px;
+    padding:9px 18px 9px 15px; border-radius:10px; /* r20: capsule -> broadcast bar */
+    font-size:15.5px; font-weight:750; letter-spacing:.02em; white-space:nowrap;
+    text-shadow:0 1px 8px rgba(0,30,45,.55);
+    transition:transform .22s var(--spring); }
+  #chip::before { content:""; position:static; width:7px; height:7px; border-radius:1.5px; flex:none;
+    /* r21: round lively green dot -> square desaturated broadcast tally */
+    background:linear-gradient(160deg, #7fb59a, #4e8a6e);
+    box-shadow:0 0 3px rgba(90,150,120,.45); animation:pulse 3.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.7; } }
+  #chip.pop { transform:translateX(-50%) scale(1.02); }
+
+  /* ===== Power + curl meter bottom-left, aiming only ===== */
+  #meter { position:fixed; left:14px; bottom:14px; padding:12px 16px 11px; width:258px;
+    transition:opacity .45s ease; }
+  #meter .row { display:flex; justify-content:space-between; align-items:center;
+    font-size:10.5px; letter-spacing:.22em; color:var(--muted); font-weight:800; }
+  #power-word { letter-spacing:.06em; color:var(--faint); font-weight:700; text-transform:none; font-size:11px; }
+  #power-track { height:16px; border-radius:9px; margin:7px 0 10px; overflow:visible; position:relative;
+    background:linear-gradient(180deg, rgba(0,20,32,.55), rgba(255,255,255,.10));
+    box-shadow:inset 0 2px 5px rgba(0,10,20,.6), inset 0 -1px 0 rgba(255,255,255,.25);
+    border:1px solid rgba(255,255,255,.18); }
+  #power-track::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:repeating-linear-gradient(90deg, transparent 0 24px, rgba(255,255,255,.16) 24px 25px); }
+  #power-fill { height:100%; width:0%; border-radius:8px; position:relative;
+    background:linear-gradient(90deg,#2e9e78,#7fae56 38%,#c9973f 64%,#b04a3e);
+    box-shadow:0 0 14px rgba(242,181,68,.55), inset 0 1px 0 rgba(255,255,255,.65), inset 0 -3px 5px rgba(0,0,0,.22); }
+  #draw-mark { position:absolute; top:-4px; bottom:-4px; width:3px; border-radius:2px; background:#fff;
+    box-shadow:0 0 8px #fff, 0 0 3px #fff; }
+  #draw-mark::after { content:""; position:absolute; top:-6px; left:50%; transform:translateX(-50%) rotate(45deg);
+    width:7px; height:7px; background:#fff; box-shadow:0 0 7px #fff; }
+  #curl-label { color:var(--ink); font-size:12px; letter-spacing:.04em; font-weight:750;
+    padding:3px 10px; border-radius:999px; background:rgba(255,255,255,.12);
+    border:1px solid rgba(255,255,255,.24); box-shadow:inset 0 1px 0 rgba(255,255,255,.35); }
+
+  /* ===== Buttons bottom-right: squared glass keys (round 19: less round) ===== */
+  #buttons { position:fixed; right:14px; bottom:14px; display:flex; gap:9px; }
+  #buttons button { font:inherit; font-weight:800; font-size:13px; letter-spacing:.05em; color:var(--ink);
+    padding:10px 17px; border-radius:8px; cursor:pointer;
+    display:inline-flex; align-items:center; gap:8px;
+    text-shadow:0 1px 6px rgba(0,30,45,.5);
+    transition:transform .18s var(--spring), box-shadow .18s ease; }
+  #buttons button::before { position:static; background:none; font-size:14px; color:var(--gold-hi); text-shadow:0 0 9px rgba(242,181,68,.7); }
+  #btn-help::before { content:"?"; font-weight:900; }
+  #btn-sound::before { content:"♪"; }
+  #btn-pause::before { content:"❚❚"; font-size:10px; letter-spacing:1px; }
+  #btn-restart::before { content:"↺"; font-size:16px; }
+  #buttons button:hover { transform:translateY(-2px) scale(1.045);
+    box-shadow:0 18px 38px rgba(0,18,28,.48), inset 0 1px 0 rgba(255,255,255,.65),
+      inset 1px 0 0 rgba(255,120,110,.20), inset -1px 0 0 rgba(110,220,255,.26); }
+  #buttons button:active { transform:scale(.95); }
+
+  /* ===== Help drawer ===== */
+  #drawer { position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(5,22,32,.50);
+    backdrop-filter:blur(8px) saturate(1.4); -webkit-backdrop-filter:blur(8px) saturate(1.4); }
+  #drawer.open { display:flex; }
+  #drawer .card { max-width:580px; max-height:calc(100vh - 44px); overflow-y:auto; margin:20px; padding:28px 38px 24px; line-height:1.6; font-size:14.5px;
+    border-radius:24px; animation:rise .35s var(--spring); }
+  @keyframes rise { from { transform:translateY(16px) scale(.97); opacity:0; } }
+  #drawer .card::before { background:
+      linear-gradient(90deg, rgba(55,217,154,.55), rgba(110,220,255,.55), rgba(242,181,68,.55)) top / 100% 3px no-repeat,
+      linear-gradient(115deg, rgba(255,255,255,.28), rgba(255,255,255,0) 42%); }
+  #drawer h1 { margin:0 0 4px; font-size:27px; font-weight:900; letter-spacing:.01em;
+    background:linear-gradient(92deg, #fff, #a8e6f5 55%, var(--gold-hi));
+    -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #drawer h2 { margin:18px 0 5px; font-size:12px; letter-spacing:.26em; color:var(--gold-hi); font-weight:900; }
+  #drawer p { margin:6px 0; color:#dceef6; }
+  #drawer b { color:#fff; }
+  #btn-close { font:inherit; font-weight:800; letter-spacing:.05em; color:var(--ink);
+    padding:10px 22px; border-radius:8px; cursor:pointer; margin-top:10px;
+    transition:transform .18s var(--spring); }
+  #btn-close:hover { transform:translateY(-2px) scale(1.04); }
+  #btn-close:active { transform:scale(.95); }
+
+  /* ===== End / match banner ===== */
+  #banner { position:fixed; left:50%; top:38%; transform:translate(-50%,-50%) scale(.88);
+    padding:26px 52px 22px; text-align:center; opacity:0; pointer-events:none; border-radius:24px;
+    transition:opacity .25s ease, transform .38s var(--spring); }
+  #banner.show { opacity:1; transform:translate(-50%,-50%) scale(1); }
+  #banner .big { font-size:44px; font-weight:900; letter-spacing:.01em; line-height:1.05;
+    background:linear-gradient(92deg, #fff 10%, #a8e6f5 55%, var(--gold-hi));
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 3px 16px rgba(110,220,255,.35)); }
+  #banner .rule { width:120px; height:2px; margin:12px auto 10px; border-radius:2px;
+    background:linear-gradient(90deg, transparent, var(--gold), transparent);
+    box-shadow:0 0 12px rgba(242,181,68,.8); }
+  #banner .sub { color:#d8edf6; font-size:15.5px; font-weight:650; letter-spacing:.03em; }
+
+  #status { position:absolute; width:1px; height:1px; overflow:hidden;
+    clip-path:inset(50%); white-space:nowrap; }
+  @media (prefers-reduced-motion: reduce) {
+    #chip::before { animation:none; }
+    #drawer .card { animation:none; }
+    * { transition-duration:.01ms !important; }
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Aurora Sheet curling: aim with the mouse, hold to charge power, release to deliver, sweep while the stone slides"></canvas>
+
+<div id="scoreboard" class="glass">
+  <div class="brand"><span class="name">AURORA SHEET</span><span class="end" id="end-label">END 1 / 4</span></div>
+  <div class="score">
+    <span class="team" style="color:var(--coral-hi)">YOU</span><span class="num" id="score-you">0</span>
+    <span class="dash">—</span>
+    <span class="num" id="score-ai">0</span><span class="team ai" style="color:var(--glacier-hi)">AI</span>
+    <span id="hammer" title="Hammer: last stone of the end">HAMMER · YOU</span>
+  </div>
+  <div id="stones-left">
+    <span>YOU<span class="dots" id="dots-you"></span></span>
+    <span>AI<span class="dots" id="dots-ai"></span></span>
+  </div>
+  <div id="ice-name"></div>
+</div>
+
+<div id="chip" class="glass">Aim — hold to charge, release</div>
+
+<div id="meter" class="glass">
+  <div class="row"><span>POWER</span><span id="power-word">◆ white mark = draw</span></div>
+  <div id="power-track"><div id="power-fill"></div><div id="draw-mark"></div></div>
+  <div class="row"><span>CURL</span><span id="curl-label">◀ A · straight · D ▶</span></div>
+</div>
+
+<div id="buttons">
+  <button id="btn-help" class="glass">How to play</button>
+  <button id="btn-sound" class="glass">Sound on</button>
+  <button id="btn-pause" class="glass">Pause</button>
+  <button id="btn-restart" class="glass">Restart</button>
+</div>
+
+<div id="banner" class="glass"><div class="big" id="banner-big"></div><div class="rule"></div><div class="sub" id="banner-sub"></div></div>
+
+<div id="drawer">
+  <div class="card glass">
+    <h1>Aurora Sheet — Curling</h1>
+    <p>Four ends, six stones each. Closest stone to the button scores; every stone
+       of yours inside the house that beats their best one counts. The hammer
+       (last stone) passes to the team that did not score.</p>
+    <h2>DELIVER</h2>
+    <p>Mouse aims. Hold mouse or Space to charge power — the white mark is draw
+       weight to the button — release to throw. <b>A / D</b> set the curl:
+       the stone bends late as it slows, so aim wide of your target.</p>
+    <h2>SWEEP</h2>
+    <p>While your stone slides, hold the mouse (or Space) and scrub: sweeping
+       melts the pebble, so the stone runs farther and straighter. The polished
+       trail shows where you swept. You may also sweep the AI's stone past the
+       far hog line — legal, and sometimes wise.</p>
+    <h2>ICE MEMORY — THE ORIGINAL RULE</h2>
+    <p>Sweeping polishes a glowing lane into the ice, and the lane <b>stays</b>.
+       Ride your own lane with a later stone and it runs farther and bends along
+       the remembered line; cross the opponent's lane and the ice roughs up and
+       slows you. Lay a road early, then use it — the AI does the same.</p>
+    <h2>HOUSE RULES, SIMPLIFIED</h2>
+    <p>A stone that stops short of the far hog line without touching anything is
+       removed. Stones past the back line or off the sheet are removed. Guards
+       may be taken out at any time (no free-guard-zone protection). End 3 is
+       aurora ice: slicker, with stronger curl.</p>
+    <p><button id="btn-close" class="glass">Back to the ice</button></p>
+  </div>
+</div>
+
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
